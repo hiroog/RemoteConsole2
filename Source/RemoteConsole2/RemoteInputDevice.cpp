@@ -440,6 +440,11 @@ void	FRemoteInputDevice::ExecGameAPI()
 					iGameAPI->GetConsoleVar( *command.StringParam );
 				}
 				break;
+			case FRemoteConsoleServer3::CMD_GET_GAME_STATE:
+				if( iGameAPI ){
+					iGameAPI->GetGameState( *command.StringParam );
+				}
+				break;
 			default:
 				UE_LOG(LogRemoteConsole2,Warning,TEXT("RemoteConsole2:Unknown Command=%d"), command.Command );
 				break;

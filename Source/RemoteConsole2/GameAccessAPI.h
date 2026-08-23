@@ -44,6 +44,8 @@ public:
 	//-------------------------------------------------------------------------
 	void		GetCurrentLevelName();
 	void		GetConsoleVar( const TCHAR* var_name );
+	//!  @param[in]	options	JSON: {"radius":cm, "max_actors":n, "class":"substring", "actors":bool}
+	void		GetGameState( const TCHAR* options );
 };
 
 

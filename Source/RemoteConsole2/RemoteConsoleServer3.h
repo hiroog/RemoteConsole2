@@ -45,6 +45,7 @@ public:
 		CMD_UI_FOCUS,		// param0:0=GameOnly,1=UIOnly,2=GameAndUI,3=Window  param1:ResultKey  data:WidgetName
 		CMD_GET_LEVEL_NAME,	// pram1:ResultKey
 		CMD_GET_CONSOLE_VAR,// pram1:ResultKey, data:VarName
+		CMD_GET_GAME_STATE,	// pram1:ResultKey, data:options JSON (may be empty)
 	};
 	static constexpr size_t		COMMAND_BUFFER_SIZE	=	256*2;
 	static constexpr uint32_t	GAME_API_QUEUE_SIZE	=	128;

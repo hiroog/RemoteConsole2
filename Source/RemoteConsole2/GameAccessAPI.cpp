@@ -11,6 +11,19 @@
 #include "RemoteConsoleServer3.h"
 #include "Components/Widget.h"
 #include "Blueprint/GameViewportSubsystem.h"
+#include "RemoteGameState.h"
+#include "EngineUtils.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/GameViewportClient.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/WorldSettings.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 
 #if RC2_USE_COMMON_UI_PLUGIN
 #  include "CommonButtonBase.h"
@@ -429,6 +442,251 @@ void	FGameAccessAPI::GetConsoleVar( const TCHAR* var_name )
 		OutputResult( var_name, *cvar->GetString() );
 		SendResult( *cvar->GetString() );
 	}
+}
+
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+
+namespace {
+
+TSharedPtr<FJsonObject>	RC2_MakeVector( const FVector& value )
+{
+	TSharedPtr<FJsonObject>	object= MakeShared<FJsonObject>();
+	object->SetNumberField( TEXT("x"), value.X );
+	object->SetNumberField( TEXT("y"), value.Y );
+	object->SetNumberField( TEXT("z"), value.Z );
+	return	object;
+}
+
+TSharedPtr<FJsonObject>	RC2_MakeRotator( const FRotator& value )
+{
+	TSharedPtr<FJsonObject>	object= MakeShared<FJsonObject>();
+	object->SetNumberField( TEXT("pitch"), value.Pitch );
+	object->SetNumberField( TEXT("yaw"),   value.Yaw );
+	object->SetNumberField( TEXT("roll"),  value.Roll );
+	return	object;
+}
+
+//! Normalized 0..1 screen position, or null when the point is behind the camera
+//! or off screen. Matches the coordinates the capture grid is labelled with.
+TSharedPtr<FJsonObject>	RC2_MakeScreenPos( APlayerController* controller, const FVector& world_position, const FVector2D& viewport_size )
+{
+	if( !controller || viewport_size.X <= 0.0 || viewport_size.Y <= 0.0 ){
+		return	nullptr;
+	}
+	FVector2D	screen_position;
+	if( !UGameplayStatics::ProjectWorldToScreen( controller, world_position, screen_position, false ) ){
+		return	nullptr;
+	}
+	TSharedPtr<FJsonObject>	object= MakeShared<FJsonObject>();
+	object->SetNumberField( TEXT("x"), screen_position.X / viewport_size.X );
+	object->SetNumberField( TEXT("y"), screen_position.Y / viewport_size.Y );
+	return	object;
+}
+
+} // namespace
+
+
+void	FGameAccessAPI::GetGameState( const TCHAR* options )
+{
+	UWorld*	world= GWorld;
+	if( !world ){
+		SendResult( TEXT("{\"error\":\"no world\"}") );
+		return;
+	}
+
+	//-------------------------------------------------------------------------
+	// Options.
+	//-------------------------------------------------------------------------
+	double	radius= 5000.0;
+	int32	max_actors= 24;
+	bool	bWantActors= true;
+	FString	class_filter;
+	if( options && *options ){
+		TSharedPtr<FJsonObject>	option_object;
+		TSharedRef<TJsonReader<>>	reader= TJsonReaderFactory<>::Create( FString(options) );
+		if( FJsonSerializer::Deserialize( reader, option_object ) && option_object.IsValid() ){
+			option_object->TryGetNumberField( TEXT("radius"), radius );
+			option_object->TryGetNumberField( TEXT("max_actors"), max_actors );
+			option_object->TryGetBoolField( TEXT("actors"), bWantActors );
+			option_object->TryGetStringField( TEXT("class"), class_filter );
+		}else{
+			UE_LOG(LogRemoteConsole2,Warning,TEXT("RemoteConsole2:GetGameState: bad options JSON \"%s\""), options );
+		}
+	}
+
+	TSharedPtr<FJsonObject>	root= MakeShared<FJsonObject>();
+	root->SetStringField( TEXT("level"), UGameplayStatics::GetCurrentLevelName( world, true ) );
+
+	//-------------------------------------------------------------------------
+	// Time.
+	//-------------------------------------------------------------------------
+	{
+		TSharedPtr<FJsonObject>	time_object= MakeShared<FJsonObject>();
+		time_object->SetNumberField( TEXT("world"), world->GetTimeSeconds() );
+		time_object->SetNumberField( TEXT("real"), world->GetRealTimeSeconds() );
+		time_object->SetNumberField( TEXT("dilation"), world->GetWorldSettings() ? world->GetWorldSettings()->GetEffectiveTimeDilation() : 1.0f );
+		time_object->SetBoolField( TEXT("paused"), world->IsPaused() );
+		root->SetObjectField( TEXT("time"), time_object );
+	}
+
+	APlayerController*	controller= UGameplayStatics::GetPlayerController( world, 0 );
+
+	FVector2D	viewport_size= FVector2D::ZeroVector;
+	if( GEngine && GEngine->GameViewport ){
+		GEngine->GameViewport->GetViewportSize( viewport_size );
+		TSharedPtr<FJsonObject>	viewport_object= MakeShared<FJsonObject>();
+		viewport_object->SetNumberField( TEXT("width"), viewport_size.X );
+		viewport_object->SetNumberField( TEXT("height"), viewport_size.Y );
+		root->SetObjectField( TEXT("viewport"), viewport_object );
+	}
+
+	//-------------------------------------------------------------------------
+	// Player pawn.
+	//-------------------------------------------------------------------------
+	APawn*	pawn= controller ? controller->GetPawn() : nullptr;
+	FVector	pawn_location= FVector::ZeroVector;
+	if( pawn ){
+		pawn_location= pawn->GetActorLocation();
+		TSharedPtr<FJsonObject>	player_object= MakeShared<FJsonObject>();
+		player_object->SetStringField( TEXT("name"), pawn->GetName() );
+		player_object->SetStringField( TEXT("class"), pawn->GetClass()->GetName() );
+		player_object->SetObjectField( TEXT("location"), RC2_MakeVector( pawn_location ) );
+		player_object->SetObjectField( TEXT("rotation"), RC2_MakeRotator( pawn->GetActorRotation() ) );
+		const FVector	velocity= pawn->GetVelocity();
+		player_object->SetObjectField( TEXT("velocity"), RC2_MakeVector( velocity ) );
+		player_object->SetNumberField( TEXT("speed"), velocity.Size() );
+		if( const ACharacter* character= Cast<ACharacter>( pawn ) ){
+			if( const UCharacterMovementComponent* movement= character->GetCharacterMovement() ){
+				player_object->SetBoolField( TEXT("on_ground"), movement->IsMovingOnGround() );
+				player_object->SetBoolField( TEXT("falling"), movement->IsFalling() );
+				player_object->SetBoolField( TEXT("crouching"), movement->IsCrouching() );
+			}
+		}
+		root->SetObjectField( TEXT("player"), player_object );
+	}
+
+	//-------------------------------------------------------------------------
+	// Camera.
+	//-------------------------------------------------------------------------
+	if( controller && controller->PlayerCameraManager ){
+		APlayerCameraManager*	camera= controller->PlayerCameraManager;
+		TSharedPtr<FJsonObject>	camera_object= MakeShared<FJsonObject>();
+		camera_object->SetObjectField( TEXT("location"), RC2_MakeVector( camera->GetCameraLocation() ) );
+		camera_object->SetObjectField( TEXT("rotation"), RC2_MakeRotator( camera->GetCameraRotation() ) );
+		camera_object->SetNumberField( TEXT("fov"), camera->GetFOVAngle() );
+		root->SetObjectField( TEXT("camera"), camera_object );
+	}
+
+	//-------------------------------------------------------------------------
+	// Nearby actors, nearest first, with where they sit on screen.
+	//-------------------------------------------------------------------------
+	// One pass over the level serves both the proximity list and the custom
+	// state providers, so "actors":false still collects game authored values.
+	TMap<FString,TSharedPtr<FJsonObject>>	custom_map;
+	{
+		struct FEntry {
+			AActor*		Actor;
+			double		Distance;
+		};
+		TArray<FEntry>	entries;
+		const double	radius_squared= radius * radius;
+		for( TActorIterator<AActor> it( world ); it; ++it ){
+			AActor*	actor= *it;
+			if( !actor || actor == pawn || actor->IsHidden() ){
+				continue;
+			}
+			// Custom state is collected regardless of the distance filter: a
+			// game's score keeper is often an actor sitting at the origin.
+			if( actor->GetClass()->ImplementsInterface( URemoteGameStateProvider::StaticClass() ) ){
+				const FString	custom_text= IRemoteGameStateProvider::Execute_GetRemoteGameState( actor );
+				if( !custom_text.IsEmpty() ){
+					TSharedPtr<FJsonObject>	custom_object;
+					TSharedRef<TJsonReader<>>	custom_reader= TJsonReaderFactory<>::Create( custom_text );
+					if( FJsonSerializer::Deserialize( custom_reader, custom_object ) && custom_object.IsValid() ){
+						custom_map.Add( actor->GetName(), custom_object );
+					}else{
+						TSharedPtr<FJsonObject>	wrapper= MakeShared<FJsonObject>();
+						wrapper->SetStringField( TEXT("text"), custom_text );
+						custom_map.Add( actor->GetName(), wrapper );
+					}
+				}
+			}
+			if( !bWantActors ){
+				continue;
+			}
+			if( !class_filter.IsEmpty() && !actor->GetClass()->GetName().Contains( class_filter ) ){
+				continue;
+			}
+			const double	distance_squared= pawn ? FVector::DistSquared( pawn_location, actor->GetActorLocation() ) : 0.0;
+			if( pawn && distance_squared > radius_squared ){
+				continue;
+			}
+			entries.Add( { actor, FMath::Sqrt( distance_squared ) } );
+		}
+
+		entries.Sort( []( const FEntry& a, const FEntry& b ){ return a.Distance < b.Distance; } );
+
+		TArray<TSharedPtr<FJsonValue>>	actor_values;
+		const int32	count= bWantActors ? FMath::Min( entries.Num(), FMath::Max( 0, max_actors ) ) : 0;
+		for( int32 i= 0 ; i < count ; ++i ){
+			AActor*	actor= entries[i].Actor;
+			TSharedPtr<FJsonObject>	actor_object= MakeShared<FJsonObject>();
+			actor_object->SetStringField( TEXT("name"), actor->GetName() );
+			actor_object->SetStringField( TEXT("class"), actor->GetClass()->GetName() );
+			actor_object->SetObjectField( TEXT("location"), RC2_MakeVector( actor->GetActorLocation() ) );
+			actor_object->SetNumberField( TEXT("distance"), entries[i].Distance );
+			TSharedPtr<FJsonObject>	screen= RC2_MakeScreenPos( controller, actor->GetActorLocation(), viewport_size );
+			if( screen.IsValid() ){
+				actor_object->SetObjectField( TEXT("screen"), screen );
+				// Projection succeeds for points outside the frame too, so say
+				// plainly whether this is something the agent can actually see.
+				const double	screen_x= screen->GetNumberField( TEXT("x") );
+				const double	screen_y= screen->GetNumberField( TEXT("y") );
+				actor_object->SetBoolField( TEXT("on_screen"),
+						screen_x >= 0.0 && screen_x <= 1.0 && screen_y >= 0.0 && screen_y <= 1.0 );
+			}
+			actor_values.Add( MakeShared<FJsonValueObject>( actor_object ) );
+		}
+		if( bWantActors ){
+			root->SetNumberField( TEXT("actors_in_radius"), entries.Num() );
+			root->SetArrayField( TEXT("actors"), actor_values );
+			// The nearest N are mostly scenery on any real map. A class census of
+			// everything in radius lets a caller pick a "class" filter and ask
+			// again for the handful it actually cares about.
+			if( entries.Num() > count ){
+				TMap<FString,int32>	class_counts;
+				for( const FEntry& entry : entries ){
+					class_counts.FindOrAdd( entry.Actor->GetClass()->GetName() )++;
+				}
+				TSharedPtr<FJsonObject>	counts_object= MakeShared<FJsonObject>();
+				for( const auto& pair : class_counts ){
+					counts_object->SetNumberField( pair.Key, pair.Value );
+				}
+				root->SetObjectField( TEXT("class_counts"), counts_object );
+			}
+		}
+	}
+
+	if( custom_map.Num() > 0 ){
+		TSharedPtr<FJsonObject>	custom_root= MakeShared<FJsonObject>();
+		for( const auto& pair : custom_map ){
+			custom_root->SetObjectField( pair.Key, pair.Value );
+		}
+		root->SetObjectField( TEXT("custom"), custom_root );
+	}
+
+	//-------------------------------------------------------------------------
+	FString	output;
+	TSharedRef<TJsonWriter<TCHAR,TCondensedJsonPrintPolicy<TCHAR>>>	writer=
+			TJsonWriterFactory<TCHAR,TCondensedJsonPrintPolicy<TCHAR>>::Create( &output );
+	FJsonSerializer::Serialize( root.ToSharedRef(), writer );
+
+	// Deliberately not OutputResult(): with bCaptureLog the whole report would
+	// echo back down the log stream and the client would pay for it twice.
+	UE_LOG(LogRemoteConsole2,Verbose,TEXT("RC2:Result(%d):GameState=%d chars"), ResultKey, output.Len() );
+	SendResult( *output );
 }
 
 

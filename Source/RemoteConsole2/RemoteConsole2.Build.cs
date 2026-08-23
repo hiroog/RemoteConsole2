@@ -26,6 +26,7 @@ namespace UnrealBuildTool.Rules
 					"InputDevice",
 					"SlateCore",
 					"Slate",
+					"Json",
 				});
 
 			if( bUseCommonUIPlugin ){
