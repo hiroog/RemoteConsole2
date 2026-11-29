@@ -46,6 +46,8 @@ public:
 		CMD_GET_LEVEL_NAME,	// pram1:ResultKey
 		CMD_GET_CONSOLE_VAR,// pram1:ResultKey, data:VarName
 		CMD_GET_GAME_STATE,	// pram1:ResultKey, data:options JSON (may be empty)
+		CMD_SET_PAUSE,		// param0:0=Resume,1=Pause,2=Query  param1:ResultKey
+		CMD_ADVANCE,		// param1:ResultKey, data:options JSON (see PauseController.h)
 	};
 	static constexpr size_t		COMMAND_BUFFER_SIZE	=	256*2;
 	static constexpr uint32_t	GAME_API_QUEUE_SIZE	=	128;
@@ -125,6 +127,9 @@ private:
 	std::atomic<bool>	bServerLoop= true;
 	std::atomic<bool>	bIsKeyboardOnline= false;
 	std::atomic<bool>	bIsControllerOnline= false;
+	std::atomic<bool>	bPauseReleaseRequest= false;
+	//! Only the newest receiver connection drains ResultBuffer.
+	std::atomic<uint32_t>	ReceiverGeneration= 0;
 private:
 	bool	Init() override;
 	uint32	Run() override;
@@ -147,6 +152,9 @@ public:
 	//-------------------------------------------------------------------------
 	bool	GetControllerStatus( ControllerStatus& status );
 	bool	GetKeyboardStatus( TArray<KeyboardStatus>& status );
+	void	SetControllerStatus( const ControllerStatus& status );
+	void	PushKeyboardStatus( const KeyboardStatus& status );
+	bool	ConsumePauseReleaseRequest()	{ return bPauseReleaseRequest.exchange( false ); }
 	bool	GetGameAPIStatus( TArray<FConsoleMessageQueue::Message>& status );
 	void	PushResult( const FConsoleMessageQueue::Message& result );
 	void	PushTextResult( const TCHAR* result, uint32_t param0, uint32_t param1 );

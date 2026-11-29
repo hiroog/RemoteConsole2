@@ -7,6 +7,7 @@
 #include "IInputDevice.h"
 #include "RemoteConsoleServer3.h"
 #include "RemoteOutputDevice.h"
+#include "PauseController.h"
 
 
 //-----------------------------------------------------------------------------
@@ -22,6 +23,7 @@ private:
 	TSharedRef<FGenericApplicationMessageHandler>	MessageHandler;
 	FRemoteConsoleServer3	Server;
 	FRemoteOutputDevice		RemoteDevice;
+	FPauseController		PauseControl;
 	//-------------------------------------------------------------------------
 	FPlatformUserId		UserID;
 	FInputDeviceId		DeviceID;

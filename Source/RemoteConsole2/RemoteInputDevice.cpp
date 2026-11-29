@@ -69,6 +69,7 @@ FRemoteInputDevice::~FRemoteInputDevice()
 				GLog->RemoveOutputDevice( &RemoteDevice );
 			}
 		}
+		PauseControl.Reset();
 		UE_LOG(LogRemoteConsole2,Verbose,TEXT("RemoteConsole2:Stop Server"));
 		Server.StopServer();
 		if( iGameAPI ){
@@ -98,6 +99,7 @@ void	FRemoteInputDevice::Tick( float delta_time )
 			if( !bInitialized ){
 				Initialize();
 			}
+			PauseControl.Tick( Server );
 			ExecGameAPI();
 		}
 	}
@@ -217,10 +219,20 @@ void	FRemoteInputDevice::SendControllerEvents()
 	if( !bEnabled ){
 		return;
 	}
-	if( TickTotal < TICK_DELTA ){
+	if( PauseControl.IsInputDeferred() ){
+		// Keep everything queued until the game runs again.
+		TickTotal= TICK_DELTA;
 		return;
 	}
-	TickTotal-= TICK_DELTA;
+	if( PauseControl.IsAdvancing() ){
+		// Advances are counted in frames, so sample on every one of them.
+		TickTotal= 0.0f;
+	}else{
+		if( TickTotal < TICK_DELTA ){
+			return;
+		}
+		TickTotal-= TICK_DELTA;
+	}
 
 	// Controller
 	FRemoteConsoleServer3::ControllerStatus	status;
@@ -444,6 +456,12 @@ void	FRemoteInputDevice::ExecGameAPI()
 				if( iGameAPI ){
 					iGameAPI->GetGameState( *command.StringParam );
 				}
+				break;
+			case FRemoteConsoleServer3::CMD_SET_PAUSE:
+				PauseControl.SetPause( Server, command.Param0, command.Param1 );
+				break;
+			case FRemoteConsoleServer3::CMD_ADVANCE:
+				PauseControl.Advance( Server, *command.StringParam, command.Param1 );
 				break;
 			default:
 				UE_LOG(LogRemoteConsole2,Warning,TEXT("RemoteConsole2:Unknown Command=%d"), command.Command );

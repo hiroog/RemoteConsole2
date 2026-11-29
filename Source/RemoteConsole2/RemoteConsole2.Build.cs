@@ -12,6 +12,9 @@ namespace UnrealBuildTool.Rules
 		{
 			bool bUseCommonUIPlugin= false;
 
+			// Lets a game include RemoteGameState.h to report its own state.
+			PublicIncludePaths.Add( ModuleDirectory );
+
 			PublicDependencyModuleNames.AddRange( new string[] {
 					"Core",
 					"CoreUObject",

@@ -9,6 +9,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "RemoteConsole2.h"
 #include "RemoteConsoleServer3.h"
+#include "PauseController.h"
 #include "Components/Widget.h"
 #include "Blueprint/GameViewportSubsystem.h"
 #include "RemoteGameState.h"
@@ -81,7 +82,7 @@ void	FGameAccessAPI::ExecConsoleCommand( const TCHAR* command ) const
 	}
 #else
 	if( GEngine ){
-		GEngine->Exec( GWorld, command );
+		GEngine->Exec( FPauseController::FindGameWorld(), command );
 	}
 #endif
 }
@@ -160,7 +161,7 @@ void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, 
 
 void	FGameAccessAPI::DumpWidget( uint32_t dump_mode ) const
 {
-	if( GWorld ){
+	if( FPauseController::FindGameWorld() ){
 		for( const auto& widget : WidgetArray ){
 			if( dump_mode == FRemoteConsoleServer3::UI_DUMP_DEBUG ){
 				OutputResult( TEXT("WidgetRoot"), *widget->GetName() );
@@ -214,7 +215,7 @@ UWidget*	FGameAccessAPI::FindWidgetInternal( UWidget* root_widget, const TCHAR* 
 
 UWidget*	FGameAccessAPI::FindWidget( UWidget* root_widget, const TCHAR* widget_name, bool startswith ) const
 {
-	if( GWorld ){
+	if( FPauseController::FindGameWorld() ){
 		if( root_widget ){
 			return	FindWidgetInternal( root_widget, widget_name, startswith );
 		}
@@ -235,7 +236,7 @@ UWidget*	FGameAccessAPI::FindWidget( const TCHAR* widget_name ) const
 {
 	check( widget_name != nullptr );
 	UE_LOG(LogRemoteConsole2,Verbose,TEXT("RemoteConsole2:FindWidget %s"), widget_name );
-	if( !GWorld ){
+	if( !FPauseController::FindGameWorld() ){
 		return	nullptr;
 	}
 	FString		name= FString( widget_name );
@@ -274,7 +275,7 @@ void	FGameAccessAPI::WidgetButton( const TCHAR* widget_name, uint32_t action )
 {
 	check( widget_name != nullptr );
 	UE_LOG(LogRemoteConsole2,Verbose,TEXT("RemoteConsole2:WidgetButton %s"), widget_name );
-	if( GWorld ){
+	if( FPauseController::FindGameWorld() ){
 		auto*	widget= FindWidget( widget_name );
 		if( widget ){
 #if RC2_USE_COMMON_UI_PLUGIN
@@ -343,15 +344,15 @@ void	FGameAccessAPI::SetFocus( const TCHAR* widget_name, uint32_t mode )
 	check( widget_name != nullptr );
 	UE_LOG(LogRemoteConsole2,Verbose,TEXT("RemoteConsole2:SetFocus %s"), widget_name );
 	bool	result= false;
-	if( GWorld ){
+	if( FPauseController::FindGameWorld() ){
 		if( mode == FRemoteConsoleServer3::UI_FOCUS_GAMEONLY ){
-			auto*	controller= UGameplayStatics::GetPlayerController( GWorld, 0 );
+			auto*	controller= UGameplayStatics::GetPlayerController( FPauseController::FindGameWorld(), 0 );
 			if( controller ){
 				UWidgetBlueprintLibrary::SetInputMode_GameOnly( controller );
 				result= true;
 			}
 		}else{
-			auto*	controller= UGameplayStatics::GetPlayerController( GWorld, 0 );
+			auto*	controller= UGameplayStatics::GetPlayerController( FPauseController::FindGameWorld(), 0 );
 			if( controller ){
 				UWidget*	widget= nullptr;
 				if( *widget_name ){
@@ -424,8 +425,8 @@ void	FGameAccessAPI::SetWindowFocus( uint32_t mode )
 
 void	FGameAccessAPI::GetCurrentLevelName()
 {
-	if( GWorld ){
-		FString	level_name= UGameplayStatics::GetCurrentLevelName( GWorld, true );
+	if( FPauseController::FindGameWorld() ){
+		FString	level_name= UGameplayStatics::GetCurrentLevelName( FPauseController::FindGameWorld(), true );
 		OutputResult( TEXT("Level"), *level_name );
 		SendResult( *level_name );
 	}
@@ -490,7 +491,7 @@ TSharedPtr<FJsonObject>	RC2_MakeScreenPos( APlayerController* controller, const 
 
 void	FGameAccessAPI::GetGameState( const TCHAR* options )
 {
-	UWorld*	world= GWorld;
+	UWorld*	world= FPauseController::FindGameWorld();
 	if( !world ){
 		SendResult( TEXT("{\"error\":\"no world\"}") );
 		return;
