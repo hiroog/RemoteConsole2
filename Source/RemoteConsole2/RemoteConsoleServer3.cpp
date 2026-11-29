@@ -30,11 +30,19 @@ public:
 		iSocket= sock;
 		iThread= FRunnableThread::Create( this, thread_name, 0, TPri_BelowNormal );
 	}
+	//! Safe while the thread runs: unblocks it, keeps the object.
 	void	CloseSocket()
 	{
 		if( iSocket ){
 			iSocket->Shutdown( ESocketShutdownMode::ReadWrite );
 			iSocket->Close();
+		}
+	}
+	//! Only once the thread is gone.
+	void	DestroySocket()
+	{
+		if( iSocket ){
+			CloseSocket();
 			ISocketSubsystem*	SocketSubsystem= ISocketSubsystem::Get( PLATFORM_SOCKETSUBSYSTEM );
 			if( SocketSubsystem ){
 				SocketSubsystem->DestroySocket( iSocket );
@@ -50,6 +58,7 @@ public:
 			delete iThread;
 			iThread= nullptr;
 		}
+		DestroySocket();
 	}
 	bool	IsActive()
 	{
@@ -263,7 +272,6 @@ uint32	FRemoteConsoleServer3::Run()
 						// Never leave the game frozen behind a client that is gone.
 						this->bPauseReleaseRequest.store( true );
 					}
-					tptr->CloseSocket();
 					UE_LOG( LogRemoteConsole2, Verbose, TEXT("RemoteConsole2:Exit CommandServer Thread %p"), (void*)tptr );
 					tptr->SetActive( false );
 				} );

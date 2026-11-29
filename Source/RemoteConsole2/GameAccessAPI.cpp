@@ -114,12 +114,13 @@ void	FGameAccessAPI::CallbackRemoveWidget( UWidget* widget )
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 
-void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, uint32_t dump_mode ) const
+void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, uint32_t dump_mode, TArray<FString>& lines ) const
 {
 	auto*	user_widget= Cast<UUserWidget>( widget );
 	if( user_widget ){
 		if( dump_mode == FRemoteConsoleServer3::UI_DUMP_DEBUG ){
 			OutputResult( TEXT("WidgetUser"), *widget->GetName() );
+			lines.Add( FString::Printf( TEXT("WidgetUser=%s"), *widget->GetName() ) );
 		}
 		FString	fullname;
 		if( prefix.IsEmpty() ){
@@ -130,7 +131,7 @@ void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, 
 		TArray<UWidget*>	widget_array;
 		user_widget->WidgetTree->GetAllWidgets( widget_array );
 		for( const auto* child_widget : widget_array ){
-			DumpWidgetInternal( fullname, child_widget, dump_mode );
+			DumpWidgetInternal( fullname, child_widget, dump_mode, lines );
 		}
 	}else{
 		if( dump_mode == FRemoteConsoleServer3::UI_DUMP_BUTTON ){
@@ -154,23 +155,29 @@ void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, 
 			}
 		}
 		FString	fullname= prefix + TEXT(",") + widget->GetName();
-		OutputResult( TEXT("Widget"), *FString::Printf( TEXT("%s (%s)"), *fullname, *widget->GetClass()->GetName() ) );
+		const FString	description= FString::Printf( TEXT("%s (%s)"), *fullname, *widget->GetClass()->GetName() );
+		OutputResult( TEXT("Widget"), *description );
+		lines.Add( TEXT("Widget=") + description );
 	}
 }
 
 
 void	FGameAccessAPI::DumpWidget( uint32_t dump_mode ) const
 {
+	TArray<FString>	lines;
 	if( FPauseController::FindGameWorld() ){
 		for( const auto& widget : WidgetArray ){
-			if( dump_mode == FRemoteConsoleServer3::UI_DUMP_DEBUG ){
-				OutputResult( TEXT("WidgetRoot"), *widget->GetName() );
-			}
 			if( widget.IsValid() ){
-				DumpWidgetInternal( "", widget.Get(), dump_mode );
+				if( dump_mode == FRemoteConsoleServer3::UI_DUMP_DEBUG ){
+					OutputResult( TEXT("WidgetRoot"), *widget->GetName() );
+					lines.Add( FString::Printf( TEXT("WidgetRoot=%s"), *widget->GetName() ) );
+				}
+				DumpWidgetInternal( "", widget.Get(), dump_mode, lines );
 			}
 		}
 	}
+	// Answer even when there is nothing, so a waiting client is not left to time out.
+	SendResult( *FString::Join( lines, TEXT("\n") ) );
 }
 
 
@@ -595,11 +602,12 @@ void	FGameAccessAPI::GetGameState( const TCHAR* options )
 		const double	radius_squared= radius * radius;
 		for( TActorIterator<AActor> it( world ); it; ++it ){
 			AActor*	actor= *it;
-			if( !actor || actor == pawn || actor->IsHidden() ){
+			if( !actor ){
 				continue;
 			}
-			// Custom state is collected regardless of the distance filter: a
-			// game's score keeper is often an actor sitting at the origin.
+			// Custom state is collected from every provider, before any filter:
+			// health tends to live on the pawn, and score on the game mode or
+			// game state, which are hidden actors.
 			if( actor->GetClass()->ImplementsInterface( URemoteGameStateProvider::StaticClass() ) ){
 				const FString	custom_text= IRemoteGameStateProvider::Execute_GetRemoteGameState( actor );
 				if( !custom_text.IsEmpty() ){
@@ -614,7 +622,7 @@ void	FGameAccessAPI::GetGameState( const TCHAR* options )
 					}
 				}
 			}
-			if( !bWantActors ){
+			if( !bWantActors || actor == pawn || actor->IsHidden() ){
 				continue;
 			}
 			if( !class_filter.IsEmpty() && !actor->GetClass()->GetName().Contains( class_filter ) ){
