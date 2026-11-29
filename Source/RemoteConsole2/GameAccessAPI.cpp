@@ -9,6 +9,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "RemoteConsole2.h"
 #include "RemoteConsoleServer3.h"
+#include "PauseController.h"
 #include "Components/Widget.h"
 #include "Blueprint/GameViewportSubsystem.h"
 #include "RemoteGameState.h"
@@ -81,7 +82,7 @@ void	FGameAccessAPI::ExecConsoleCommand( const TCHAR* command ) const
 	}
 #else
 	if( GEngine ){
-		GEngine->Exec( GWorld, command );
+		GEngine->Exec( FPauseController::FindGameWorld(), command );
 	}
 #endif
 }
@@ -113,12 +114,13 @@ void	FGameAccessAPI::CallbackRemoveWidget( UWidget* widget )
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 
-void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, uint32_t dump_mode ) const
+void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, uint32_t dump_mode, TArray<FString>& lines ) const
 {
 	auto*	user_widget= Cast<UUserWidget>( widget );
 	if( user_widget ){
 		if( dump_mode == FRemoteConsoleServer3::UI_DUMP_DEBUG ){
 			OutputResult( TEXT("WidgetUser"), *widget->GetName() );
+			lines.Add( FString::Printf( TEXT("WidgetUser=%s"), *widget->GetName() ) );
 		}
 		FString	fullname;
 		if( prefix.IsEmpty() ){
@@ -129,7 +131,7 @@ void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, 
 		TArray<UWidget*>	widget_array;
 		user_widget->WidgetTree->GetAllWidgets( widget_array );
 		for( const auto* child_widget : widget_array ){
-			DumpWidgetInternal( fullname, child_widget, dump_mode );
+			DumpWidgetInternal( fullname, child_widget, dump_mode, lines );
 		}
 	}else{
 		if( dump_mode == FRemoteConsoleServer3::UI_DUMP_BUTTON ){
@@ -153,23 +155,29 @@ void	FGameAccessAPI::DumpWidgetInternal( FString prefix, const UWidget* widget, 
 			}
 		}
 		FString	fullname= prefix + TEXT(",") + widget->GetName();
-		OutputResult( TEXT("Widget"), *FString::Printf( TEXT("%s (%s)"), *fullname, *widget->GetClass()->GetName() ) );
+		const FString	description= FString::Printf( TEXT("%s (%s)"), *fullname, *widget->GetClass()->GetName() );
+		OutputResult( TEXT("Widget"), *description );
+		lines.Add( TEXT("Widget=") + description );
 	}
 }
 
 
 void	FGameAccessAPI::DumpWidget( uint32_t dump_mode ) const
 {
-	if( GWorld ){
+	TArray<FString>	lines;
+	if( FPauseController::FindGameWorld() ){
 		for( const auto& widget : WidgetArray ){
-			if( dump_mode == FRemoteConsoleServer3::UI_DUMP_DEBUG ){
-				OutputResult( TEXT("WidgetRoot"), *widget->GetName() );
-			}
 			if( widget.IsValid() ){
-				DumpWidgetInternal( "", widget.Get(), dump_mode );
+				if( dump_mode == FRemoteConsoleServer3::UI_DUMP_DEBUG ){
+					OutputResult( TEXT("WidgetRoot"), *widget->GetName() );
+					lines.Add( FString::Printf( TEXT("WidgetRoot=%s"), *widget->GetName() ) );
+				}
+				DumpWidgetInternal( "", widget.Get(), dump_mode, lines );
 			}
 		}
 	}
+	// Answer even when there is nothing, so a waiting client is not left to time out.
+	SendResult( *FString::Join( lines, TEXT("\n") ) );
 }
 
 
@@ -214,7 +222,7 @@ UWidget*	FGameAccessAPI::FindWidgetInternal( UWidget* root_widget, const TCHAR* 
 
 UWidget*	FGameAccessAPI::FindWidget( UWidget* root_widget, const TCHAR* widget_name, bool startswith ) const
 {
-	if( GWorld ){
+	if( FPauseController::FindGameWorld() ){
 		if( root_widget ){
 			return	FindWidgetInternal( root_widget, widget_name, startswith );
 		}
@@ -235,7 +243,7 @@ UWidget*	FGameAccessAPI::FindWidget( const TCHAR* widget_name ) const
 {
 	check( widget_name != nullptr );
 	UE_LOG(LogRemoteConsole2,Verbose,TEXT("RemoteConsole2:FindWidget %s"), widget_name );
-	if( !GWorld ){
+	if( !FPauseController::FindGameWorld() ){
 		return	nullptr;
 	}
 	FString		name= FString( widget_name );
@@ -274,7 +282,7 @@ void	FGameAccessAPI::WidgetButton( const TCHAR* widget_name, uint32_t action )
 {
 	check( widget_name != nullptr );
 	UE_LOG(LogRemoteConsole2,Verbose,TEXT("RemoteConsole2:WidgetButton %s"), widget_name );
-	if( GWorld ){
+	if( FPauseController::FindGameWorld() ){
 		auto*	widget= FindWidget( widget_name );
 		if( widget ){
 #if RC2_USE_COMMON_UI_PLUGIN
@@ -343,15 +351,15 @@ void	FGameAccessAPI::SetFocus( const TCHAR* widget_name, uint32_t mode )
 	check( widget_name != nullptr );
 	UE_LOG(LogRemoteConsole2,Verbose,TEXT("RemoteConsole2:SetFocus %s"), widget_name );
 	bool	result= false;
-	if( GWorld ){
+	if( FPauseController::FindGameWorld() ){
 		if( mode == FRemoteConsoleServer3::UI_FOCUS_GAMEONLY ){
-			auto*	controller= UGameplayStatics::GetPlayerController( GWorld, 0 );
+			auto*	controller= UGameplayStatics::GetPlayerController( FPauseController::FindGameWorld(), 0 );
 			if( controller ){
 				UWidgetBlueprintLibrary::SetInputMode_GameOnly( controller );
 				result= true;
 			}
 		}else{
-			auto*	controller= UGameplayStatics::GetPlayerController( GWorld, 0 );
+			auto*	controller= UGameplayStatics::GetPlayerController( FPauseController::FindGameWorld(), 0 );
 			if( controller ){
 				UWidget*	widget= nullptr;
 				if( *widget_name ){
@@ -424,8 +432,8 @@ void	FGameAccessAPI::SetWindowFocus( uint32_t mode )
 
 void	FGameAccessAPI::GetCurrentLevelName()
 {
-	if( GWorld ){
-		FString	level_name= UGameplayStatics::GetCurrentLevelName( GWorld, true );
+	if( FPauseController::FindGameWorld() ){
+		FString	level_name= UGameplayStatics::GetCurrentLevelName( FPauseController::FindGameWorld(), true );
 		OutputResult( TEXT("Level"), *level_name );
 		SendResult( *level_name );
 	}
@@ -490,7 +498,7 @@ TSharedPtr<FJsonObject>	RC2_MakeScreenPos( APlayerController* controller, const 
 
 void	FGameAccessAPI::GetGameState( const TCHAR* options )
 {
-	UWorld*	world= GWorld;
+	UWorld*	world= FPauseController::FindGameWorld();
 	if( !world ){
 		SendResult( TEXT("{\"error\":\"no world\"}") );
 		return;
@@ -594,11 +602,12 @@ void	FGameAccessAPI::GetGameState( const TCHAR* options )
 		const double	radius_squared= radius * radius;
 		for( TActorIterator<AActor> it( world ); it; ++it ){
 			AActor*	actor= *it;
-			if( !actor || actor == pawn || actor->IsHidden() ){
+			if( !actor ){
 				continue;
 			}
-			// Custom state is collected regardless of the distance filter: a
-			// game's score keeper is often an actor sitting at the origin.
+			// Custom state is collected from every provider, before any filter:
+			// health tends to live on the pawn, and score on the game mode or
+			// game state, which are hidden actors.
 			if( actor->GetClass()->ImplementsInterface( URemoteGameStateProvider::StaticClass() ) ){
 				const FString	custom_text= IRemoteGameStateProvider::Execute_GetRemoteGameState( actor );
 				if( !custom_text.IsEmpty() ){
@@ -613,7 +622,7 @@ void	FGameAccessAPI::GetGameState( const TCHAR* options )
 					}
 				}
 			}
-			if( !bWantActors ){
+			if( !bWantActors || actor == pawn || actor->IsHidden() ){
 				continue;
 			}
 			if( !class_filter.IsEmpty() && !actor->GetClass()->GetName().Contains( class_filter ) ){

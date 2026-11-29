@@ -22,7 +22,7 @@ private:
 private:
 	void	CallbackAddWidget( UWidget* widget, ULocalPlayer* player );
 	void	CallbackRemoveWidget( UWidget* widget );
-	void	DumpWidgetInternal( FString prefix, const UWidget* widget, uint32_t dump_mode ) const;
+	void	DumpWidgetInternal( FString prefix, const UWidget* widget, uint32_t dump_mode, TArray<FString>& lines ) const;
 	UWidget*	FindWidgetInternal( UWidget* root_widget, const TCHAR* widget_name, bool startswith ) const;
 	UWidget*	FindWidget( UWidget* root_widget, const TCHAR* widget_name, bool startswith ) const;
 public:
@@ -34,6 +34,7 @@ public:
 	//-------------------------------------------------------------------------
 	void		ExecConsoleCommand( const TCHAR* command ) const;
 	//-------------------------------------------------------------------------
+	//! Logs one line per widget and answers with all of them, newline separated.
 	void		DumpWidget( uint32_t dump_mode ) const;
 	UWidget*	FindWidget( const TCHAR* widget_name ) const;
 	//!  @param[in]	action	0=clicked, 1=pressed, 2=released, 3=hovered, 4=unhovered

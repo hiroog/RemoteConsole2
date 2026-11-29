@@ -30,11 +30,19 @@ public:
 		iSocket= sock;
 		iThread= FRunnableThread::Create( this, thread_name, 0, TPri_BelowNormal );
 	}
+	//! Safe while the thread runs: unblocks it, keeps the object.
 	void	CloseSocket()
 	{
 		if( iSocket ){
 			iSocket->Shutdown( ESocketShutdownMode::ReadWrite );
 			iSocket->Close();
+		}
+	}
+	//! Only once the thread is gone.
+	void	DestroySocket()
+	{
+		if( iSocket ){
+			CloseSocket();
 			ISocketSubsystem*	SocketSubsystem= ISocketSubsystem::Get( PLATFORM_SOCKETSUBSYSTEM );
 			if( SocketSubsystem ){
 				SocketSubsystem->DestroySocket( iSocket );
@@ -50,6 +58,7 @@ public:
 			delete iThread;
 			iThread= nullptr;
 		}
+		DestroySocket();
 	}
 	bool	IsActive()
 	{
@@ -185,6 +194,7 @@ uint32	FRemoteConsoleServer3::Run()
 					ISocketSubsystem*	SocketSubsystem= ISocketSubsystem::Get( PLATFORM_SOCKETSUBSYSTEM );
 					bool	has_controller_cmd= false;
 					bool	has_keyboard_cmd= false;
+					bool	has_pause_cmd= false;
 					bool	loop_flag= true;
 					for(; loop_flag ;){
 						DataHeader	header;
@@ -233,6 +243,10 @@ uint32	FRemoteConsoleServer3::Run()
 							case CMD_KEYBOARD:
 								has_keyboard_cmd= true;
 								break;
+							case CMD_SET_PAUSE:
+							case CMD_ADVANCE:
+								has_pause_cmd= true;
+								break;
 							default:
 								break;
 							}
@@ -254,7 +268,10 @@ uint32	FRemoteConsoleServer3::Run()
 						this->bIsKeyboardOnline.store( false );
 						has_keyboard_cmd= false;
 					}
-					tptr->CloseSocket();
+					if( has_pause_cmd ){
+						// Never leave the game frozen behind a client that is gone.
+						this->bPauseReleaseRequest.store( true );
+					}
 					UE_LOG( LogRemoteConsole2, Verbose, TEXT("RemoteConsole2:Exit CommandServer Thread %p"), (void*)tptr );
 					tptr->SetActive( false );
 				} );
@@ -333,8 +350,16 @@ bool	FRemoteConsoleServer3::CommandExec( FSocket* sock, const DataHeader& header
 	case CMD_RECV_SERVER:
 		if( header.DataSize == 0 ){
 			TArray<FConsoleMessageQueue::Message>	result_array;
-			for(; !bStopRequest.load() ;){
-				if( ResultBuffer.WaitMessage( result_array, 1.0f ) ){
+			const uint32_t	generation= ++ReceiverGeneration;
+			for(; !bStopRequest.load() && generation == ReceiverGeneration.load() ;){
+				if( ResultBuffer.WaitMessage( result_array, 0.1f ) ){
+					if( generation != ReceiverGeneration.load() ){
+						// Superseded while waiting: hand the batch back.
+						for( const auto& result : result_array ){
+							ResultBuffer.Push( result );
+						}
+						break;
+					}
 					DataHeader	result_header;
 					memset( &result_header, 0, sizeof(result_header) );
 					result_header.Magic= 0x70198fb3;
@@ -465,6 +490,24 @@ bool	FRemoteConsoleServer3::GetKeyboardStatus( TArray<KeyboardStatus>& status )
 		return	true;
 	}
 	return	false;
+}
+
+
+void	FRemoteConsoleServer3::SetControllerStatus( const ControllerStatus& status )
+{
+	ControllerLock.Lock();
+	Status= status;
+	bIsControllerOnline.store( true );
+	ControllerLock.Unlock();
+}
+
+
+void	FRemoteConsoleServer3::PushKeyboardStatus( const KeyboardStatus& status )
+{
+	KeyboardLock.Lock();
+	KeyboardBuffer.Add( status );
+	bIsKeyboardOnline.store( true );
+	KeyboardLock.Unlock();
 }
 
 
